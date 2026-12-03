@@ -1,0 +1,23 @@
+[project]
+name = "hnbot"
+version = "0.1.0"
+description = "HumanNode robot apps for the ECOVACS Bajie: Telegram butler + EEG (SSVEP) brain control"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+bci = ["numpy>=1.21", "scipy>=1.7", "brainflow>=5.10"]
+dev = ["pytest", "numpy", "scipy"]
+
+[project.scripts]
+hnbot = "hnbot.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["hnbot*"]
+
+[tool.setuptools.package-data]
+"hnbot.bci" = ["*.html"]

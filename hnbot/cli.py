@@ -1,0 +1,179 @@
+"""Command line.
+
+  hnbot telegram                       Telegram butler (long polling)
+  hnbot bci [--eeg sim|cyton|...]      SSVEP brain control + flicker screen
+  hnbot do tidy|fetch <what>|go <area>|come|dock|say <text>
+  hnbot status | hnbot photo [-o file]
+  hnbot ask "<natural language>"       parse like the butler, then run it
+
+Global: --robot sim|bajie (or env HN_ROBOT; default sim)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import threading
+
+
+def _robot(args):
+    from .robot import make_robot
+    return make_robot(args.robot)
+
+
+def _run_task(robot, task: str, **kw) -> int:
+    from .skills import TaskRunner
+
+    done = threading.Event()
+    code = {"rc": 0}
+
+    def on(kind, text):
+        print(("✔ " if kind == "done" else "✖ " if kind in ("error", "stopped") else "… ") + text, flush=True)
+        if kind != "progress":
+            code["rc"] = 0 if kind == "done" else 1
+            done.set()
+
+    r = TaskRunner(robot, on_event=on)
+    r.start(task, **kw)
+    try:
+        done.wait()
+    except KeyboardInterrupt:
+        r.stop()
+        done.wait(10)
+    return code["rc"]
+
+
+def cmd_do(args) -> int:
+    robot = _robot(args)
+    rest = " ".join(args.rest).strip()
+    kw = {}
+    if args.task == "fetch":
+        if not rest:
+            sys.exit("usage: hnbot do fetch <object>")
+        kw["what"] = rest
+    elif args.task == "go":
+        if not rest:
+            sys.exit("usage: hnbot do go <area>")
+        kw["area"] = rest
+    elif args.task == "say":
+        kw["text"] = rest or "Hello!"
+    elif args.task == "tidy" and rest:
+        kw["area"] = rest
+    return _run_task(robot, args.task, **kw)
+
+
+def cmd_ask(args) -> int:
+    from .intents import parse
+    intent = parse(" ".join(args.text), use_ai=not args.no_ai)
+    print(f"→ {intent.action} {json.dumps(intent.args, ensure_ascii=False)} ({intent.source})")
+    if intent.action in ("help",):
+        return 2
+    robot = _robot(args)
+    if intent.action == "status":
+        print(json.dumps(robot.status(), ensure_ascii=False, default=str))
+        return 0
+    if intent.action == "photo":
+        return _photo(robot, args.out or "bajie.jpg")
+    if intent.action == "stop":
+        robot.cancel()
+        return 0
+    return _run_task(robot, intent.action, **intent.args)
+
+
+def _photo(robot, out: str) -> int:
+    img = robot.photo()
+    if img[:4] == b"\x89PNG" and out.endswith(".jpg"):
+        out = out[:-4] + ".png"
+    with open(out, "wb") as f:
+        f.write(img)
+    print(os.path.abspath(out))
+    return 0
+
+
+def cmd_telegram(args) -> int:
+    from .telegram_bot import run
+    run(_robot(args))
+    return 0
+
+
+def cmd_bci(args) -> int:
+    from .bci.bridge import BCIBridge
+    from .bci.server import serve
+    from .bci.ssvep import Decider
+    from .bci.stream import BrainFlowSource, SimSource
+
+    if args.eeg == "sim":
+        source = SimSource(fs=250.0, channels=8, snr=args.sim_snr)
+    else:
+        chans = [int(c) for c in args.channels.split(",")] if args.channels else None
+        source = BrainFlowSource(args.eeg, args.serial_port, args.ip_address, args.ip_port, chans)
+
+    notify = None
+    if args.notify:
+        from .telegram_bot import Telegram, owner_ids
+        token, owners = os.environ.get("TELEGRAM_ROBOT_TOKEN"), owner_ids()
+        if not token or not owners:
+            sys.exit("--notify needs TELEGRAM_ROBOT_TOKEN and TELEGRAM_OWNER_IDS")
+        tg = Telegram(token)
+        notify = lambda text: [tg.send(o, text) for o in owners]  # noqa: E731
+
+    bridge = BCIBridge(source, _robot(args), window_s=args.window,
+                       decider=Decider(threshold=args.threshold, hold=args.hold), notify=notify)
+    httpd = serve(bridge, args.host, args.port)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    print(f"Flicker screen: http://{args.host}:{args.port}/  (EEG: {args.eeg}, fs={source.fs:g} Hz, robot: {bridge.robot.name})")
+    try:
+        bridge.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        bridge.shutdown()
+        httpd.shutdown()
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="hnbot", description="HumanNode apps for the ECOVACS Bajie robot")
+    p.add_argument("--robot", default=None, help="sim | bajie (default: $HN_ROBOT or sim)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("telegram", help="run the Telegram butler").set_defaults(fn=cmd_telegram)
+
+    b = sub.add_parser("bci", help="SSVEP brain control with the NeuroNode EEG")
+    b.add_argument("--eeg", default="sim", help="sim | synthetic | cyton | cyton_daisy | cyton_wifi | cyton_daisy_wifi")
+    b.add_argument("--serial-port", default="", help="e.g. /dev/ttyUSB0 or COM3")
+    b.add_argument("--ip-address", default="", help="amplifier IP for *_wifi boards")
+    b.add_argument("--ip-port", type=int, default=0)
+    b.add_argument("--channels", default="", help="0-based EEG channel indices on O1/Oz/O2/PO*, e.g. 5,6,7")
+    b.add_argument("--window", type=float, default=2.0, help="analysis window seconds")
+    b.add_argument("--threshold", type=float, default=0.35)
+    b.add_argument("--hold", type=int, default=3, help="consecutive windows (x0.25 s) before firing")
+    b.add_argument("--sim-snr", type=float, default=0.6)
+    b.add_argument("--host", default="127.0.0.1")
+    b.add_argument("--port", type=int, default=8765)
+    b.add_argument("--notify", action="store_true", help="send alerts/results to Telegram owners")
+    b.set_defaults(fn=cmd_bci)
+
+    d = sub.add_parser("do", help="run one task")
+    d.add_argument("task", choices=["tidy", "fetch", "go", "come", "dock", "say"])
+    d.add_argument("rest", nargs="*")
+    d.set_defaults(fn=cmd_do)
+
+    a = sub.add_parser("ask", help="natural-language request")
+    a.add_argument("text", nargs="+")
+    a.add_argument("--no-ai", action="store_true")
+    a.add_argument("-o", "--out", default=None)
+    a.set_defaults(fn=cmd_ask)
+
+    sub.add_parser("status").set_defaults(fn=lambda a: print(json.dumps(_robot(a).status(), ensure_ascii=False, default=str)) or 0)
+    ph = sub.add_parser("photo")
+    ph.add_argument("-o", "--out", default="bajie.jpg")
+    ph.set_defaults(fn=lambda a: _photo(_robot(a), a.out))
+
+    args = p.parse_args(argv)
+    return args.fn(args) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

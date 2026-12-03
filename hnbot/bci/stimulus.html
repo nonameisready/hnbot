@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HumanNode BCI</title>
+<style>
+  :root { --bg: #05070d; --fg: #e8f1ff; --dim: #7c8aa5; --acc: #00f0ff; --hot: #ff3dbb; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #grid { position: absolute; inset: 0 0 120px 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 6vmin; padding: 6vmin 10vmin; }
+  .tile { position: relative; border-radius: 18px; display: grid; place-items: center; cursor: pointer; user-select: none; border: 2px solid #1b2540; }
+  .tile .lab { position: relative; z-index: 2; text-align: center; color: #fff; pointer-events: none; background: rgba(5,7,13,.88); padding: 1.2vmin 3vmin; border-radius: 12px; }
+  .tile .lab b { display: block; font-size: 6vmin; }
+  .tile .lab span { font-size: 2.4vmin; letter-spacing: .2em; }
+  .tile .flick { position: absolute; inset: 0; border-radius: 16px; background: #fff; opacity: 0; }
+  .tile .bar { position: absolute; left: 0; bottom: -14px; height: 6px; border-radius: 3px; background: var(--acc); width: 0; transition: width .2s; }
+  .tile.best { border-color: var(--acc); }
+  .tile.gaze { outline: 3px dashed var(--hot); outline-offset: 6px; }
+  .tile.fired { box-shadow: 0 0 0 6px var(--hot), 0 0 60px var(--hot); }
+  #hud { position: absolute; left: 0; right: 0; bottom: 0; height: 120px; display: flex; gap: 24px; padding: 14px 24px; border-top: 1px solid #1b2540; background: #070b16; font: 12px/1.5 ui-monospace, monospace; }
+  #hud .col { flex: 1; overflow: hidden; }
+  #hud h4 { margin: 0 0 4px; color: var(--dim); font-weight: 500; letter-spacing: .15em; }
+  #log div { white-space: nowrap; }
+  #gate { position: fixed; inset: 0; z-index: 10; background: rgba(5,7,13,.97); display: grid; place-items: center; text-align: center; padding: 24px; }
+  #gate .box { max-width: 560px; }
+  #gate h1 { font-size: 28px; margin: 0 0 12px; }
+  #gate p { color: var(--dim); }
+  #gate .warn { color: #ffcf5c; border: 1px solid #5c4a1c; padding: 12px 14px; border-radius: 10px; text-align: left; }
+  button.go { margin-top: 18px; font: inherit; font-size: 16px; padding: 12px 26px; border-radius: 999px; border: 0; background: linear-gradient(90deg, var(--acc), var(--hot)); color: #021; font-weight: 700; cursor: pointer; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; border: 1px solid #2a3758; color: var(--dim); }
+</style>
+</head>
+<body>
+<div id="gate"><div class="box">
+  <h1>HumanNode × Bajie · Brain Control</h1>
+  <p>Look steadily at a tile for 2–3 seconds to send that command to the robot. <b>STOP</b> always works.</p>
+  <p class="warn">⚠ Photosensitivity warning: this screen flickers at 7–15 Hz. Do not use it if you or anyone watching has photosensitive epilepsy or a history of seizures. Stop immediately if you feel unwell.</p>
+  <p id="simnote" hidden>Simulator mode: click a tile to pretend you are looking at it; click it again to look away.</p>
+  <button class="go" id="go">I understand · start</button>
+</div></div>
+<div id="grid"></div>
+<div id="hud">
+  <div class="col"><h4>SIGNAL</h4><div id="scores"></div><div id="refresh" class="pill"></div></div>
+  <div class="col"><h4>ROBOT</h4><div id="robot"></div></div>
+  <div class="col" style="flex:1.4"><h4>LOG</h4><div id="log"></div></div>
+</div>
+<script>
+(async () => {
+  const cfg = await (await fetch("/api/config")).json();
+  const grid = document.getElementById("grid");
+  const tiles = cfg.commands.map((c, i) => {
+    const el = document.createElement("div");
+    el.className = "tile";
+    el.innerHTML = `<div class="flick"></div><div class="lab"><b>${c.icon} ${c.label}</b><span>${cfg.freqs[i]} Hz</span></div><div class="bar"></div>`;
+    grid.appendChild(el);
+    return el;
+  });
+  if (cfg.sim) document.getElementById("simnote").hidden = false;
+
+  // measure the real refresh rate, then drive each tile with a frame-locked sinusoid
+  let refresh = 60;
+  const measure = () => new Promise((res) => {
+    let n = 0, t0 = 0;
+    const f = (t) => { if (!t0) t0 = t; if (++n < 90) requestAnimationFrame(f); else res(1000 * (n - 1) / (t - t0)); };
+    requestAnimationFrame(f);
+  });
+  let frame = 0, running = false;
+  const flick = tiles.map((t) => t.querySelector(".flick"));
+  const loop = () => {
+    if (!running) return;
+    frame++;
+    for (let i = 0; i < flick.length; i++) {
+      flick[i].style.opacity = (0.5 + 0.5 * Math.sin(2 * Math.PI * cfg.freqs[i] * frame / refresh)).toFixed(3);
+    }
+    requestAnimationFrame(loop);
+  };
+
+  let gaze = null;
+  tiles.forEach((t, i) => t.addEventListener("click", async () => {
+    if (!cfg.sim) return;
+    gaze = gaze === i ? null : i;
+    tiles.forEach((x, j) => x.classList.toggle("gaze", j === gaze));
+    await fetch("/api/gaze", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ i: gaze }) });
+  }));
+
+  document.getElementById("go").onclick = async () => {
+    document.getElementById("gate").remove();
+    refresh = await measure();
+    const r = document.getElementById("refresh");
+    r.textContent = `display ${refresh.toFixed(1)} Hz`;
+    if (Math.abs(refresh - 60) > 3) r.style.color = "#ffcf5c";
+    running = true;
+    requestAnimationFrame(loop);
+    if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+  };
+
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let lastFired = 0;
+  setInterval(async () => {
+    let s;
+    try { s = await (await fetch("/api/state")).json(); } catch { return; }
+    const max = Math.max(0.0001, ...s.scores);
+    tiles.forEach((t, i) => {
+      t.querySelector(".bar").style.width = `${Math.round(100 * s.scores[i])}%`;
+      t.classList.toggle("best", s.best === i && s.scores[i] === max);
+    });
+    if (s.fired !== null && s.fired_at !== lastFired) {
+      lastFired = s.fired_at;
+      const t = tiles[s.fired];
+      t.classList.add("fired");
+      setTimeout(() => t.classList.remove("fired"), 1200);
+    }
+    document.getElementById("scores").innerHTML = s.scores.map((v, i) => `${esc(cfg.commands[i].label)}: ${v.toFixed(2)}`).join("<br>");
+    const rb = s.robot || {};
+    document.getElementById("robot").innerHTML = `task: ${esc(s.task || "idle")}<br>area: ${esc(rb.area ?? "-")}<br>battery: ${esc(rb.battery ?? "-")}<br>holding: ${esc(rb.holding ?? "-")}`;
+    document.getElementById("log").innerHTML = s.log.slice(-6).map((l) => `<div>${esc(l)}</div>`).join("");
+  }, 250);
+})();
+</script>
+</body>
+</html>
