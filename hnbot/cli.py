@@ -4,6 +4,7 @@
   hnbot bci [--eeg sim|cyton|...]      SSVEP brain control + flicker screen
   hnbot do tidy|fetch <what>|go <area>|come|dock|say <text>
   hnbot status | hnbot photo [-o file]
+  hnbot doctor | hnbot rooms | hnbot gripper open|close   (real robot checks)
   hnbot ask "<natural language>"       parse like the butler, then run it
 
 Global: --robot sim|bajie (or env HN_ROBOT; default sim)
@@ -91,6 +92,39 @@ def _photo(robot, out: str) -> int:
     return 0
 
 
+def cmd_doctor(args) -> int:
+    robot = _robot(args)
+    if not hasattr(robot, "doctor"):
+        print("doctor checks the real robot: run  hnbot --robot bajie doctor  on the Bajie")
+        return 0
+    bad = 0
+    for name, ok, info in robot.doctor():
+        bad += not ok
+        print(f"{'✅' if ok else '❌'} {name:48} {info}")
+    print("All good." if not bad else f"{bad} problem(s). See robot/README.md → Connecting the real Bajie.")
+    return 1 if bad else 0
+
+
+def cmd_rooms(args) -> int:
+    robot = _robot(args)
+    if not hasattr(robot, "rooms"):
+        print(", ".join(robot.areas))
+        return 0
+    for o in robot.rooms(refresh=True):
+        print(f"{o.only_name or o.obj_name}\t({len(o.bbox)} corner points)")
+    return 0
+
+
+def cmd_gripper(args) -> int:
+    robot = _robot(args)
+    if not hasattr(robot, "gripper"):
+        print("simulator has no gripper control")
+        return 0
+    robot.gripper(args.state == "open")
+    print(f"gripper {args.state}")
+    return 0
+
+
 def cmd_telegram(args) -> int:
     from .telegram_bot import run
     run(_robot(args))
@@ -170,6 +204,12 @@ def main(argv=None) -> int:
     ph = sub.add_parser("photo")
     ph.add_argument("-o", "--out", default="bajie.jpg")
     ph.set_defaults(fn=lambda a: _photo(_robot(a), a.out))
+
+    sub.add_parser("doctor", help="check every Bajie ROS 2 interface").set_defaults(fn=cmd_doctor)
+    sub.add_parser("rooms", help="list rooms in the robot's semantic map").set_defaults(fn=cmd_rooms)
+    g = sub.add_parser("gripper", help="open/close the gripper (safe first test)")
+    g.add_argument("state", choices=["open", "close"])
+    g.set_defaults(fn=cmd_gripper)
 
     args = p.parse_args(argv)
     return args.fn(args) or 0

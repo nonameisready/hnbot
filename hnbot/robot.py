@@ -4,18 +4,11 @@
 
 * `SimRobot`   - an in-memory household, so everything runs and is testable
                  without hardware (and makes nice demo recordings).
-* `BajieRobot` - the real ECOVACS Bajie, through the official Python SDK you
-                 download from the Bajie developer platform.
-
-The official SDK exposes 45 "atomic abilities" named eco_* (eco_findObject,
-eco_pick, eco_place_in, eco_navigateToSemanticArea, ...). Their exact Python
-signatures are only in the SDK package itself, so every call goes through the
-single table `BAJIE_CALLS` below. When you first connect to a real robot,
-check that table against the SDK docs; nothing else needs to change.
+* `BajieRos`   - the real ECOVACS Bajie over ROS 2 (see bajie_ros.py), built
+                 from the official ecovacs-bajie-rosmsg interfaces and SOP.
 """
 from __future__ import annotations
 
-import importlib
 import os
 import struct
 import threading
@@ -170,123 +163,11 @@ class SimRobot(Robot):
         self._cancel.set()
 
 
-# ─── Real robot ─────────────────────────────────────────────────────────────
-# One row per Robot method: (SDK function name, how to build its kwargs).
-# Names come from Bajie's published atomic-ability list. ⚠ Verify the argument
-# names against the SDK docs on first connection and adjust here only.
-BAJIE_CALLS: dict[str, tuple[str, Any]] = {
-    "navigate": ("eco_navigateToSemanticArea", lambda area: {"area_name": area}),
-    "find":     ("eco_findObject",            lambda what, area=None: {"object_name": what, **({"area_name": area} if area else {})}),
-    "pick":     ("eco_pick",                  lambda ref: {"target": ref}),
-    "place_in": ("eco_place_in",              lambda container: {"container_name": container}),
-    "hand_over": ("eco_setRobotArmMode",      lambda: {"mode": "handover"}),
-    "photo":    ("eco_captureImages",         lambda: {"camera": "head"}),
-    "say":      ("eco_robotSpeech",           lambda text: {"text": text}),
-    "dock":     ("eco_startRecharge",         lambda: {}),
-    "cancel":   ("eco_cancelAllMissions",     lambda: {}),
-    "battery":  ("eco_robotBattery",          lambda: {}),
-    "info":     ("eco_robotInfo",             lambda: {}),
-}
-
-
-class BajieRobot(Robot):
-    """Adapter over the official Bajie Python SDK.
-
-    Env:
-      BAJIE_SDK_MODULE  python module of the SDK          (default "bajie_sdk")
-      BAJIE_HOST        robot address if the SDK needs it (default "127.0.0.1",
-                        i.e. this program runs on the robot itself)
-    """
-
-    name = "bajie"
-
-    def __init__(self, module: Optional[str] = None, host: Optional[str] = None):
-        mod_name = module or os.environ.get("BAJIE_SDK_MODULE", "bajie_sdk")
-        try:
-            self.sdk = importlib.import_module(mod_name)
-        except ImportError as e:  # pragma: no cover - needs the real SDK
-            raise RobotError(
-                f"Bajie SDK module '{mod_name}' not found. Install the Python SDK from the "
-                "Bajie developer platform (ecovacs-tech.com) or set BAJIE_SDK_MODULE."
-            ) from e
-        self.host = host or os.environ.get("BAJIE_HOST", "127.0.0.1")
-        connect = getattr(self.sdk, "connect", None)
-        self.client = connect(self.host) if callable(connect) else self.sdk
-        self._lock = threading.Lock()
-
-    def _call(self, method: str, *args):
-        fn_name, build = BAJIE_CALLS[method]
-        fn = getattr(self.client, fn_name, None)
-        if fn is None:
-            raise RobotError(f"SDK has no {fn_name}; update BAJIE_CALLS in hnbot/robot.py")
-        res = fn(**build(*args))
-        # SDK calls commonly return {"code": 0, "data": ...}; normalise.
-        if isinstance(res, dict) and res.get("code") not in (None, 0, "0", "success"):
-            raise RobotError(f"{fn_name} failed: {res}")
-        return res.get("data", res) if isinstance(res, dict) else res
-
-    def status(self) -> dict:
-        out = {"robot": "bajie", "host": self.host, "mode": "real"}
-        try:
-            out["battery"] = self._call("battery")
-            out["info"] = self._call("info")
-        except Exception as e:  # status must never crash the bot
-            out["error"] = str(e)
-        return out
-
-    def navigate(self, area: str) -> None:
-        self._call("navigate", area)
-
-    def find(self, what: str, area: Optional[str] = None) -> list[Seen]:
-        data = self._call("find", what, area) or []
-        if isinstance(data, dict):
-            data = data.get("objects", [data])
-        return [Seen(str(d.get("name", what)) if isinstance(d, dict) else what,
-                     (d.get("area") if isinstance(d, dict) else None) or area or "", d) for d in data]
-
-    def pick(self, obj: Seen) -> None:
-        self._call("pick", obj.ref)
-
-    def place_in(self, container: str) -> None:
-        self._call("place_in", container)
-
-    def hand_over(self) -> None:
-        self._call("hand_over")
-
-    def photo(self) -> bytes:
-        data = self._call("photo")
-        if isinstance(data, (bytes, bytearray)):
-            return bytes(data)
-        if isinstance(data, dict):
-            for k in ("image", "jpeg", "data"):
-                if isinstance(data.get(k), (bytes, bytearray)):
-                    return bytes(data[k])
-            if data.get("path"):
-                with open(data["path"], "rb") as f:
-                    return f.read()
-        if isinstance(data, list) and data:
-            first = data[0]
-            if isinstance(first, (bytes, bytearray)):
-                return bytes(first)
-            if isinstance(first, str) and os.path.exists(first):
-                with open(first, "rb") as f:
-                    return f.read()
-        raise RobotError("could not read image from eco_captureImages; adjust BajieRobot.photo")
-
-    def say(self, text: str) -> None:
-        self._call("say", text)
-
-    def dock(self) -> None:
-        self._call("dock")
-
-    def cancel(self) -> None:
-        self._call("cancel")
-
-
 def make_robot(kind: Optional[str] = None, **kw) -> Robot:
     kind = (kind or os.environ.get("HN_ROBOT", "sim")).lower()
     if kind == "sim":
         return SimRobot(step=float(os.environ.get("HN_SIM_STEP", kw.pop("step", 0.6))))
     if kind == "bajie":
-        return BajieRobot(**kw)
+        from .bajie_ros import BajieRos
+        return BajieRos(**kw)
     raise RobotError(f"unknown robot '{kind}' (use sim or bajie)")

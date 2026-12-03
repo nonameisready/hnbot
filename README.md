@@ -12,7 +12,7 @@ Everything runs today against a built-in **simulator** (`--robot sim`, the defau
                                        ├─► skills (tidy / fetch / go / come / dock / say)
  EEG ── BrainFlow ──► hnbot bci ───────┘            │
    ▲                     │                          ▼
-   └── flicker screen ◄──┘                 Robot: SimRobot | BajieRobot (official SDK, eco_* calls)
+   └── flicker screen ◄──┘                 Robot: SimRobot | BajieRos (ROS 2, official common_msgs)
 ```
 
 ## Install
@@ -83,29 +83,55 @@ hnbot ask "把玩具收起来"   hnbot photo -o /tmp/bajie.jpg
 
 ## Connecting the real Bajie
 
-`BajieRobot` (in `hnbot/robot.py`) calls the official Python SDK from the Bajie developer platform. The default module is `bajie_sdk`; set `BAJIE_SDK_MODULE` and `BAJIE_HOST` if yours differs.
+Bajie has **no separate Python SDK**. Its abilities are ROS 2 actions, services and topics, defined in the official
+[`ecovacs-bajie-rosmsg`](https://atomgit.com/ecovacs-bajie/ecovacs-bajie-rosmsg) repo as the `common_msgs` package.
+`BajieRos` (`hnbot/bajie_ros.py`) calls them directly:
 
-Every call goes through **one table, `BAJIE_CALLS`**, which maps actions to the published atomic abilities:
-- `eco_navigateToSemanticArea`
-- `eco_findObject`
-- `eco_pick`
-- `eco_place_in`
-- `eco_captureImages`
-- `eco_robotSpeech`
-- `eco_startRecharge`
-- `eco_cancelAllMissions`
-- `eco_robotBattery`
-- `eco_robotInfo`
+| hnbot action | Bajie interface |
+|---|---|
+| go to a room | `/map_manager` (finds the room outline in the semantic map) → `/nav2_area_navi_points` (computes a navigation point) → `/navigate_to_pose` (drives there with Nav2) |
+| find objects | `/searching_manager_action` (returns 6D grasp poses) ✅ |
+| pick | `/arm/adaptive`, task `TASK_ARM_ADAPTIVE`, gripper close |
+| put away / hand over | `/arm/adaptive`, task `TASK_PALLET_ADAPTIVE`: the item goes on Bajie's carry tray (5 kg) |
+| dock | `/recharge/action` |
+| status | `/power/battery/state` ✅ |
+| photo | `/berxel_upper/berxel_upper/color/image_raw` (head camera), sent as JPEG |
+| gripper test | `/hand_controller/gripper_cmd` ✅ |
 
-The argument names in that table are a best guess: the SDK docs are only available once you have the robot. On first connection, check them against the docs and adjust the table. Nothing else needs to change. A safe way to start:
+✅ = ECOVACS verified it on a robot. The other interfaces appear as templates in the official SOP, so test them step by step.
+
+Notes:
+- Object and room names are sent to the robot in Chinese: `toy car` becomes `玩具汽车` and `living room` becomes `客厅`. Chinese input passes through unchanged.
+- The public interfaces include no text-to-speech. To make `say` speak, set `HN_TTS_CMD` to a command that does.
+- There is also no person tracking. To make "come to me" go to a fixed room, set `HN_USER_ROOM=客厅`.
+
+### Setup, on the robot
 
 ```bash
-hnbot --robot bajie status
-hnbot --robot bajie do say "hello"
-hnbot --robot bajie photo
+ssh Agi@<robot-ip>
+# common_msgs, as in the SOP §2.3
+mkdir -p ~/bajie_ws/src && cd ~/bajie_ws/src   # put ecovacs-bajie-rosmsg here
+cd ~/bajie_ws && colcon build --packages-select common_msgs && source install/setup.bash
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+export CYCLONEDDS_URI=file:///factory/default.xml
+# hnbot
+cd ~ && git clone <this repo> && cd humannode/robot && pip install --user -e .
 ```
 
-Then try `do go` and `do fetch`.
+### First run: go from safe to full
+
+Run these on the robot in order:
+
+1. `hnbot --robot bajie doctor` checks every interface, the camera, the battery and the rooms in the map.
+2. `hnbot --robot bajie status` and `hnbot --robot bajie photo -o /tmp/a.jpg`
+3. `hnbot --robot bajie gripper open`, then `gripper close`
+4. `hnbot --robot bajie rooms`. The home must be mapped first, from the ECOVACS app or `/semantic_explore_action`.
+5. `hnbot --robot bajie do go living room`
+6. Put a toy in front of the robot, then run `hnbot --robot bajie do tidy`.
+7. `hnbot --robot bajie do fetch 水瓶`
+8. `hnbot --robot bajie telegram`, then `hnbot --robot bajie bci --eeg cyton ...`
+
+If something fails, the error code is translated using the SOP error table. For example, `28677` means the robot has not relocalised yet: run relocation first.
 
 ## Tests
 
@@ -114,6 +140,7 @@ python3 -m pip install -e ".[dev]" && python3 -m pytest -q
 ```
 
 The tests cover:
+- the Bajie ROS 2 adapter against a fake ROS graph that uses the official message fields (navigation chain, search → grasp → tray, error codes, cancel)
 - SSVEP accuracy on synthetic EEG (≥ 90 % per target)
 - no false triggers over 20 s without gaze
 - debounce and cooldown

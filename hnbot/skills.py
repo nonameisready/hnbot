@@ -19,7 +19,8 @@ TOY_BIN = "toy box"
 USER_AREA = "user"
 
 
-def tidy_toys(robot: Robot, area: str = "living room", container: str = TOY_BIN, limit: int = 12) -> Progress:
+def tidy_toys(robot: Robot, area: str = "living room", container: Optional[str] = None, limit: int = 12) -> Progress:
+    container = container or getattr(robot, "tray_name", TOY_BIN)
     yield f"Heading to the {area} to look for toys."
     robot.navigate(area)
     toys = robot.find("toys", area)
