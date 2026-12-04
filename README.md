@@ -141,7 +141,7 @@ lerobot-train --dataset.repo_id=you/bajie_pick_toy --dataset.root=datasets/bajie
 | `observation.images.head` / `.wrist` | H×W×3 | camera frames, encoded as video |
 
 - **Raw format first.** The robot writes a light stdlib-only format (`dataset.json`, `episode_*/frames.jsonl` plus PNG/JPEG frames); LeRobot is only needed for the export. Each row pairs the observation at *t* with the action commanded right after it.
-- **Teleop keys:** `1`–`6` choose a joint, `w`/`s` move it, `r`/`f` lift, `g` gripper, `h` home, arrows drive, **space** starts/saves an episode, `x` discards it, `q` quits.
+- **Teleop keys:** `1`–`6` choose a joint, `w`/`s` move it, `a`/`d` wrist, `r`/`f` lift, `g` gripper, `h` home, arrows drive, **space** starts/saves an episode, `x` discards it, `q` quits.
 - **Web teleop** binds to `127.0.0.1` unless `HN_TELEOP_TOKEN` is set (`--host 0.0.0.0` then opens it to your phone). The base stops if the page stops sending for 0.5 s.
 - **Real robot topics** default to `/joint_states`, `/arm_controller/joint_trajectory`, `/cmd_vel` and the head camera; a wrist camera is added when `HN_WRIST_IMAGE` is set. These defaults are not yet verified on a real Bajie. Run `hnbot --robot bajie joints` to list what your robot publishes and override them with `HN_JOINT_STATES`, `HN_ARM_JOINTS`, `HN_ARM_CMD`, `HN_CMD_VEL`, `HN_WRIST_IMAGE`.
 
