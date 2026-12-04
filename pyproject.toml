@@ -3,7 +3,13 @@ name = "hnbot"
 version = "0.1.0"
 description = "HumanNode robot apps for the ECOVACS Bajie: Telegram butler + EEG (SSVEP) brain control"
 requires-python = ">=3.9"
+license = { text = "MIT" }
+readme = "README.md"
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/nonameisready/hnbot"
+Documentation = "https://humannode.dev/docs/bajie/"
 
 [project.optional-dependencies]
 bci = ["numpy>=1.21", "scipy>=1.7", "brainflow>=5.10"]

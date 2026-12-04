@@ -27,7 +27,7 @@ from typing import Callable, Optional
 
 from .intents import Intent, parse
 from .robot import Robot
-from .skills import TaskRunner
+from .skills import BUILTIN, TASKS, TaskRunner
 
 HELP = """🤖 HumanNode × Bajie
 
@@ -123,6 +123,19 @@ class Butler:
                                f"(Owner: add {chat_id} to TELEGRAM_OWNER_IDS.)")
             return None
 
+        # your own skills: "/patrol" or "/patrol rooms=kitchen,bedroom"
+        if text.startswith("/"):
+            from .skills import BUILTIN, TASKS, parse_kwargs
+            name, *words = text[1:].split()
+            name = name.split("@")[0]
+            if name in TASKS and name not in BUILTIN:
+                prev_chat, self.chat = self.chat, chat_id
+                if not self.runner.start(name, **parse_kwargs(words)):
+                    self.chat = prev_chat
+                    self.send(chat_id, f"Busy with “{self.runner.busy}”. Send /stop first.")
+                else:
+                    self.send(chat_id, f"👍 Running {name}")
+                return Intent(name, parse_kwargs(words), "skill")
         intent = parse(text, use_ai=self.use_ai)
         a = intent.action
         if a == "help":
@@ -172,7 +185,8 @@ def run(robot: Robot, token: Optional[str] = None, owners: Optional[set[int]] = 
             {"command": "dock", "description": "Go charge"},
             {"command": "stop", "description": "Stop immediately"},
             {"command": "id", "description": "Show my chat id"},
-        ]}, timeout=20)
+        ] + [{"command": n, "description": (f.__doc__ or n).strip().split("\n")[0][:60]}
+             for n, f in TASKS.items() if n not in BUILTIN]}, timeout=20)
     except Exception as e:
         print("setup warning:", e, file=sys.stderr)
     print(f"Butler online as @{me.get('username')} · robot={robot.name} · owners={sorted(owners) or 'none'}")

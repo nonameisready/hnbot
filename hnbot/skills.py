@@ -6,6 +6,9 @@ shown on the BCI screen) and may `return` a final message.
 """
 from __future__ import annotations
 
+import importlib
+import importlib.util
+import os
 import threading
 import traceback
 from dataclasses import dataclass, field
@@ -88,6 +91,67 @@ TASKS: dict[str, Callable[..., Progress]] = {
     "dock": dock,
     "say": say,
 }
+BUILTIN = frozenset(TASKS)
+
+
+# ─── your own skills ────────────────────────────────────────────────────────
+def register(name: str):
+    """Decorator that adds a task, e.g.
+
+        from hnbot.skills import register
+
+        @register("patrol")
+        def patrol(robot, rooms="living room,kitchen"):
+            yield "Starting patrol."
+            ...
+            return "Patrol done."
+
+    Load the file with `hnbot --skills my_skills.py ...` or HN_SKILLS=my_skills.py.
+    """
+    if not name.isidentifier():
+        raise ValueError(f"skill name must be a simple word, got {name!r}")
+    if name in BUILTIN:
+        raise ValueError(f"'{name}' is a built-in task; pick another name")
+
+    def deco(fn: Callable[..., Progress]) -> Callable[..., Progress]:
+        TASKS[name] = fn
+        return fn
+    return deco
+
+
+def load_plugins(spec: Optional[str] = None) -> list[str]:
+    """Import skill files/modules (comma-separated paths or module names).
+    Returns the names of tasks they added."""
+    spec = spec if spec is not None else os.environ.get("HN_SKILLS", "")
+    before = set(TASKS)
+    for item in (x.strip() for x in spec.split(",")):
+        if not item:
+            continue
+        if item.endswith(".py") or os.path.sep in item:
+            path = os.path.abspath(os.path.expanduser(item))
+            mod_name = "hnbot_plugin_" + os.path.splitext(os.path.basename(path))[0]
+            sp = importlib.util.spec_from_file_location(mod_name, path)
+            if sp is None or sp.loader is None:
+                raise ImportError(f"cannot load skills from {item}")
+            mod = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(mod)
+        else:
+            importlib.import_module(item)
+    return sorted(set(TASKS) - before)
+
+
+def parse_kwargs(words: list[str]) -> dict:
+    """['rooms=kitchen,bedroom', 'look_for=shoes'] -> dict. Bare words become `text`."""
+    kw, rest = {}, []
+    for w in words:
+        k, eq, v = w.partition("=")
+        if eq and k.isidentifier():
+            kw[k] = v
+        else:
+            rest.append(w)
+    if rest:
+        kw["text"] = " ".join(rest)
+    return kw
 
 
 @dataclass

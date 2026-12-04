@@ -5,6 +5,8 @@ Two apps for the Bajie open home robot:
 1. **Telegram butler.** Message the robot from your phone, e.g. "put the toys away", "帮我拿水", "/photo" or "/stop". It replies with progress and sends a photo when the task is done.
 2. **Brain control (BCI).** The NeuroNode EEG reads SSVEP signals while the user looks at one of four flickering tiles (💧 Water · 🧸 Tidy up · 🆘 Help · ⏹ STOP). The robot then carries out that command. Help also alerts a caregiver on Telegram.
 
+📘 **Step-by-step tutorials:** https://humannode.dev/docs/bajie/
+
 Everything runs today against a built-in **simulator** (`--robot sim`, the default). Switch to `--robot bajie` once the real robot and its SDK are available.
 
 ```
@@ -72,6 +74,16 @@ hnbot bci --eeg cyton_daisy_wifi --ip-address 192.168.4.1 --robot bajie --notify
 - `--notify` sends Help alerts and task results to the Telegram owners.
 - ⚠ The page shows a photosensitive-epilepsy warning before it starts flickering.
 
+## Your own skills
+
+Write a generator, decorate it with `@register("name")` and load the file with `--skills` (or `HN_SKILLS`). It then works in the CLI, in Telegram (`/name key=value`) and from OpenClaw. See `examples/my_skills.py` and the [tutorial](https://humannode.dev/docs/bajie/own-skill.html).
+
+```bash
+hnbot --skills examples/my_skills.py skills
+hnbot --skills examples/my_skills.py do patrol rooms=kitchen,bedroom look_for=shoes
+HN_SKILLS=examples/my_skills.py hnbot --robot bajie telegram      # then send /patrol
+```
+
 ## Using it from OpenClaw on the robot
 
 Copy `openclaw-skill/humannode-bajie` into OpenClaw's skills folder on the robot. The agent will then use the `hnbot` CLI for physical tasks, so Telegram, WhatsApp or any other OpenClaw channel gets the same safe, tested commands:
@@ -115,7 +127,7 @@ cd ~/bajie_ws && colcon build --packages-select common_msgs && source install/se
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 export CYCLONEDDS_URI=file:///factory/default.xml
 # hnbot
-cd ~ && git clone <this repo> && cd humannode/robot && pip install --user -e .
+cd ~ && git clone https://github.com/nonameisready/hnbot.git && cd hnbot && pip install --user -e .
 ```
 
 ### First run: go from safe to full
@@ -148,3 +160,7 @@ The tests cover:
 - rejection of unsafe model output
 - owner-only access, busy / stop handling
 - a full BCI-to-robot run in the simulator
+
+## License
+
+MIT. See [LICENSE](LICENSE). Contributions are welcome.

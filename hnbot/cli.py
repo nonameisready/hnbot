@@ -3,11 +3,14 @@
   hnbot telegram                       Telegram butler (long polling)
   hnbot bci [--eeg sim|cyton|...]      SSVEP brain control + flicker screen
   hnbot do tidy|fetch <what>|go <area>|come|dock|say <text>
+  hnbot --skills my_skills.py do <your_skill> key=value ...   (your own skills)
+  hnbot skills                         list every task, built-in and your own
   hnbot status | hnbot photo [-o file]
   hnbot doctor | hnbot rooms | hnbot gripper open|close   (real robot checks)
   hnbot ask "<natural language>"       parse like the butler, then run it
 
 Global: --robot sim|bajie (or env HN_ROBOT; default sim)
+        --skills file.py[,module] (or env HN_SKILLS): load your own skills
 """
 from __future__ import annotations
 
@@ -46,6 +49,11 @@ def _run_task(robot, task: str, **kw) -> int:
 
 
 def cmd_do(args) -> int:
+    from .skills import BUILTIN, TASKS, parse_kwargs
+    if args.task not in TASKS:
+        sys.exit(f"unknown task '{args.task}'. Known: {', '.join(TASKS)}  (load your own with --skills)")
+    if args.task not in BUILTIN:
+        return _run_task(_robot(args), args.task, **parse_kwargs(args.rest))
     robot = _robot(args)
     rest = " ".join(args.rest).strip()
     kw = {}
@@ -125,6 +133,16 @@ def cmd_gripper(args) -> int:
     return 0
 
 
+def cmd_skills(args) -> int:
+    import inspect
+    from .skills import BUILTIN, TASKS
+    for name, fn in TASKS.items():
+        params = [p for p in inspect.signature(fn).parameters if p != "robot"]
+        doc = (inspect.getdoc(fn) or "").split("\n")[0]
+        print(f"{name:12} {'built-in' if name in BUILTIN else 'yours   '}  args: {', '.join(params) or '-'}  {doc}")
+    return 0
+
+
 def cmd_telegram(args) -> int:
     from .telegram_bot import run
     run(_robot(args))
@@ -170,6 +188,7 @@ def cmd_bci(args) -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="hnbot", description="HumanNode apps for the ECOVACS Bajie robot")
     p.add_argument("--robot", default=None, help="sim | bajie (default: $HN_ROBOT or sim)")
+    p.add_argument("--skills", default=None, help="your skill files/modules, comma-separated (default: $HN_SKILLS)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("telegram", help="run the Telegram butler").set_defaults(fn=cmd_telegram)
@@ -190,7 +209,7 @@ def main(argv=None) -> int:
     b.set_defaults(fn=cmd_bci)
 
     d = sub.add_parser("do", help="run one task")
-    d.add_argument("task", choices=["tidy", "fetch", "go", "come", "dock", "say"])
+    d.add_argument("task", help="tidy | fetch | go | come | dock | say | one of your skills")
     d.add_argument("rest", nargs="*")
     d.set_defaults(fn=cmd_do)
 
@@ -205,6 +224,7 @@ def main(argv=None) -> int:
     ph.add_argument("-o", "--out", default="bajie.jpg")
     ph.set_defaults(fn=lambda a: _photo(_robot(a), a.out))
 
+    sub.add_parser("skills", help="list all tasks, including your own").set_defaults(fn=cmd_skills)
     sub.add_parser("doctor", help="check every Bajie ROS 2 interface").set_defaults(fn=cmd_doctor)
     sub.add_parser("rooms", help="list rooms in the robot's semantic map").set_defaults(fn=cmd_rooms)
     g = sub.add_parser("gripper", help="open/close the gripper (safe first test)")
@@ -212,6 +232,8 @@ def main(argv=None) -> int:
     g.set_defaults(fn=cmd_gripper)
 
     args = p.parse_args(argv)
+    from .skills import load_plugins
+    load_plugins(args.skills)
     return args.fn(args) or 0
 
 
