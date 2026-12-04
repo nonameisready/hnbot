@@ -9,6 +9,9 @@
   hnbot doctor | hnbot rooms | hnbot gripper open|close   (real robot checks)
   hnbot ask "<natural language>"       parse like the butler, then run it
   hnbot mcp [--http]                   MCP server: let Claude / any MCP client drive the robot
+  hnbot record --teleop web|keyboard|scripted --task "..." --out data/x   record demonstrations
+  hnbot export-lerobot data/x --repo-id you/name [--push]               → LeRobotDataset
+  hnbot joints                         joint/camera topics on the real robot (for HN_* settings)
 
 Global: --robot sim|bajie (or env HN_ROBOT; default sim)
         --skills file.py[,module] (or env HN_SKILLS): load your own skills
@@ -199,6 +202,34 @@ def cmd_mcp(args) -> int:
     return mcp_server.main(_robot(args), http=True, host=args.host, port=args.port)
 
 
+def cmd_record(args) -> int:
+    from .joints import make_joints
+    from .record import run
+    from .teleop import KeyboardTeleop, ScriptedTeleop, WebTeleop
+    io = make_joints(args.robot)
+    if args.teleop == "keyboard":
+        tele = KeyboardTeleop()
+    elif args.teleop == "web":
+        tele = WebTeleop(args.host, args.port, os.environ.get("HN_TELEOP_TOKEN") or None)
+    else:
+        tele = ScriptedTeleop(episodes=args.episodes or 5, seed=args.seed)
+    run(io, tele, args.out, fps=args.fps, task=args.task, max_episodes=args.episodes)
+    return 0
+
+
+def cmd_export(args) -> int:
+    from .lerobot_export import export
+    export(args.raw, args.repo_id, args.out, push=args.push, use_videos=not args.images, private=not args.public)
+    return 0
+
+
+def cmd_joints(args) -> int:
+    from .joints import topics_report
+    for line in topics_report():
+        print(line)
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="hnbot", description="HumanNode apps for the ECOVACS Bajie robot")
     p.add_argument("--robot", default=None, help="sim | bajie (default: $HN_ROBOT or sim)")
@@ -250,6 +281,28 @@ def main(argv=None) -> int:
     m.add_argument("--host", default="127.0.0.1", help="HTTP bind address; non-local needs HN_MCP_TOKEN")
     m.add_argument("--port", type=int, default=8765)
     m.set_defaults(fn=cmd_mcp)
+
+    r = sub.add_parser("record", help="teleoperate and record demonstrations (for LeRobot)")
+    r.add_argument("--teleop", choices=["web", "keyboard", "scripted"], default="web")
+    r.add_argument("--task", default="", help='language instruction stored with each episode, e.g. "pick up the toy"')
+    r.add_argument("--out", default="data/demos", help="raw recording folder (episodes are appended)")
+    r.add_argument("--fps", type=int, default=15)
+    r.add_argument("--episodes", type=int, default=None, help="stop after this many saved episodes")
+    r.add_argument("--host", default="127.0.0.1", help="web teleop bind address; non-local needs HN_TELEOP_TOKEN")
+    r.add_argument("--port", type=int, default=8770)
+    r.add_argument("--seed", type=int, default=0, help="scripted demos: random seed")
+    r.set_defaults(fn=cmd_record)
+
+    e = sub.add_parser("export-lerobot", help="convert recorded episodes into a LeRobotDataset")
+    e.add_argument("raw", help="folder written by hnbot record")
+    e.add_argument("--repo-id", required=True, help="e.g. yourname/bajie_pick_toy")
+    e.add_argument("--out", default=None, help="dataset folder (default datasets/<name>)")
+    e.add_argument("--push", action="store_true", help="upload to the Hugging Face Hub (huggingface-cli login first)")
+    e.add_argument("--public", action="store_true", help="with --push: make the dataset public")
+    e.add_argument("--images", action="store_true", help="store PNG frames instead of encoding videos")
+    e.set_defaults(fn=cmd_export)
+
+    sub.add_parser("joints", help="list joint / camera / base topics on the robot").set_defaults(fn=cmd_joints)
 
     args = p.parse_args(argv)
     from .skills import load_plugins

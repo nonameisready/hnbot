@@ -1,7 +1,7 @@
 [project]
 name = "hnbot"
 version = "0.1.0"
-description = "HumanNode robot apps for the ECOVACS Bajie: Telegram butler, EEG (SSVEP) brain control, MCP server for AI agents"
+description = "HumanNode robot apps for the ECOVACS Bajie: Telegram butler, EEG (SSVEP) brain control, MCP server for AI agents, demonstration recording for LeRobot"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 readme = "README.md"
@@ -13,6 +13,7 @@ Documentation = "https://humannode.dev/docs/bajie/"
 
 [project.optional-dependencies]
 bci = ["numpy>=1.21", "scipy>=1.7", "brainflow>=5.10"]
+lerobot = ["lerobot[dataset]>=0.4", "pillow"]
 dev = ["pytest", "numpy", "scipy"]
 
 [project.scripts]
