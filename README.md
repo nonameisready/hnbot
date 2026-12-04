@@ -1,5 +1,7 @@
 # hnbot: HumanNode apps for the ECOVACS Bajie
 
+[![tests](https://github.com/nonameisready/hnbot/actions/workflows/tests.yml/badge.svg)](https://github.com/nonameisready/hnbot/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 Two apps for the Bajie open home robot:
 
 1. **Telegram butler.** Message the robot from your phone, e.g. "put the toys away", "帮我拿水", "/photo" or "/stop". It replies with progress and sends a photo when the task is done.
