@@ -8,6 +8,7 @@
   hnbot status | hnbot photo [-o file]
   hnbot doctor | hnbot rooms | hnbot gripper open|close   (real robot checks)
   hnbot ask "<natural language>"       parse like the butler, then run it
+  hnbot mcp [--http]                   MCP server: let Claude / any MCP client drive the robot
 
 Global: --robot sim|bajie (or env HN_ROBOT; default sim)
         --skills file.py[,module] (or env HN_SKILLS): load your own skills
@@ -185,6 +186,19 @@ def cmd_bci(args) -> int:
     return 0
 
 
+def cmd_mcp(args) -> int:
+    from . import mcp_server
+    if not args.http:
+        # stdout carries the protocol: keep stray prints (SDKs, logs) off it
+        proto_out, sys.stdout = sys.stdout, sys.stderr
+        robot = _robot(args)
+        srv = mcp_server.RobotMCP(robot)
+        sys.stderr.write(f"hnbot MCP server (stdio) · robot: {robot.name} · {len(srv.tools)} tools\n")
+        mcp_server.serve_stdio(srv, out=proto_out)
+        return 0
+    return mcp_server.main(_robot(args), http=True, host=args.host, port=args.port)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="hnbot", description="HumanNode apps for the ECOVACS Bajie robot")
     p.add_argument("--robot", default=None, help="sim | bajie (default: $HN_ROBOT or sim)")
@@ -230,6 +244,12 @@ def main(argv=None) -> int:
     g = sub.add_parser("gripper", help="open/close the gripper (safe first test)")
     g.add_argument("state", choices=["open", "close"])
     g.set_defaults(fn=cmd_gripper)
+
+    m = sub.add_parser("mcp", help="MCP server for Claude / any MCP client (stdio, or --http)")
+    m.add_argument("--http", action="store_true", help="Streamable HTTP instead of stdio")
+    m.add_argument("--host", default="127.0.0.1", help="HTTP bind address; non-local needs HN_MCP_TOKEN")
+    m.add_argument("--port", type=int, default=8765)
+    m.set_defaults(fn=cmd_mcp)
 
     args = p.parse_args(argv)
     from .skills import load_plugins

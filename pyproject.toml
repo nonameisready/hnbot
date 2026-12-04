@@ -1,7 +1,7 @@
 [project]
 name = "hnbot"
 version = "0.1.0"
-description = "HumanNode robot apps for the ECOVACS Bajie: Telegram butler + EEG (SSVEP) brain control"
+description = "HumanNode robot apps for the ECOVACS Bajie: Telegram butler, EEG (SSVEP) brain control, MCP server for AI agents"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 readme = "README.md"

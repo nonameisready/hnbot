@@ -2,10 +2,11 @@
 
 [![tests](https://github.com/nonameisready/hnbot/actions/workflows/tests.yml/badge.svg)](https://github.com/nonameisready/hnbot/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-Two apps for the Bajie open home robot:
+Apps for the Bajie open home robot:
 
 1. **Telegram butler.** Message the robot from your phone, e.g. "put the toys away", "帮我拿水", "/photo" or "/stop". It replies with progress and sends a photo when the task is done.
 2. **Brain control (BCI).** The NeuroNode EEG reads SSVEP signals while the user looks at one of four flickering tiles (💧 Water · 🧸 Tidy up · 🆘 Help · ⏹ STOP). The robot then carries out that command. Help also alerts a caregiver on Telegram.
+3. **MCP server for AI agents.** Claude Desktop, Claude Code or any MCP client can drive the robot, e.g. "go to the kitchen, take a photo and tell me if the stove is off".
 
 📘 **Step-by-step tutorials:** https://humannode.dev/docs/bajie/
 
@@ -84,6 +85,35 @@ Write a generator, decorate it with `@register("name")` and load the file with `
 hnbot --skills examples/my_skills.py skills
 hnbot --skills examples/my_skills.py do patrol rooms=kitchen,bedroom look_for=shoes
 HN_SKILLS=examples/my_skills.py hnbot --robot bajie telegram      # then send /patrol
+```
+
+## Let Claude drive the robot (MCP)
+
+`hnbot mcp` is an [MCP](https://modelcontextprotocol.io) server, so Claude Desktop, Claude Code, Cursor and other AI agents can use the robot as a set of tools:
+- `get_status`, `navigate`, `find_objects`, `pick`, `place_in`, `hand_over`
+- `take_photo` (returned as an image), `say`, `dock`, `stop`
+- `list_skills` / `run_skill` (your own skills included)
+
+It needs only the Python standard library.
+
+```bash
+claude mcp add bajie -- hnbot mcp                                   # Claude Code, simulator
+claude mcp add bajie -- ssh user@robot "bash -lc 'source ~/bajie_ws/install/setup.bash && hnbot --robot bajie mcp'"
+HN_MCP_TOKEN=… hnbot --robot bajie mcp --http --host 0.0.0.0        # Streamable HTTP on :8765/mcp, bearer token
+```
+
+The server enforces safety itself:
+- one motion at a time
+- `stop` works even during another call
+- areas, skill arguments and object ids are validated before anything moves
+- binding to a network address requires a token
+
+Step-by-step guide: [Let Claude drive the robot](https://humannode.dev/docs/bajie/mcp).
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "bajie": { "command": "hnbot", "args": ["mcp"] } } }
 ```
 
 ## Using it from OpenClaw on the robot
